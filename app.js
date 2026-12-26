@@ -175,6 +175,7 @@ async function fetchStations(center, radius) {
       throw Object.assign(new Error(t("errKey")), { isKey: true });
     }
     if (resp.status === 429) throw new Error(t("err429"));
+    if (resp.status >= 500) throw new Error(t("errDown"));
     throw new Error(t("errTk", { s: `${resp.status}${m ? `: ${m}` : ""}` }));
   }
   return (body?.stations || []).map(normalizeStation).filter(s => s.lat != null && s.lng != null);
@@ -629,7 +630,7 @@ function renderList(list) {
     return;
   }
   if (!state.data) {
-    el.innerHTML = `<li class="empty">${t("emptyStart")}</li>`;
+    el.innerHTML = `<li class="empty">${t(state.center ? "emptyFail" : "emptyStart")}</li>`;
     return;
   }
   if (!list.length) {
@@ -658,7 +659,7 @@ function renderSheetHeader(list) {
   const fuelName = FUELS.find(f => f.id === state.fuel).short;
   $("sheetTitle").textContent = d
     ? `${centerLabel(d.center)} · ${tStations(list.length)}`
-    : t(state.loading ? "searching" : "whereSearch");
+    : state.loading ? t("searching") : centerLabel(state.center) || t("whereSearch");
   $("sheetSub").textContent = d
     ? `${state.radius} ${t("km")} · ${state.offline ? t("offlineFrom", { t: fmtTime(d.fetchedAt) }) : t("updated", { ago: fmtAgo(d.fetchedAt) })}`
     : "";
@@ -805,7 +806,12 @@ async function load(center, { force = false, silent = false } = {}) {
         : t("offlineNoData"), "error");
       if (d && !sameCenter(d.center, center)) { state.center = d.center; drawCenter(); }
     } else {
-      showBanner(esc(e.message) + (e.isKey ? ` <button data-open-settings>${t("settings")}</button>` : ""), "error");
+      // Заправки прежнего места не выдаём за новое: без цен список пуст.
+      if (d && !sameCenter(d.center, center)) state.data = null;
+      showBanner(`${esc(e.message)} ${e.isKey
+        ? `<button data-open-settings>${t("settings")}</button>`
+        : `<button data-retry-load>${t("retry")}</button>`}`, "error");
+      $("banner").querySelector("[data-retry-load]")?.addEventListener("click", () => load(center, { force: true }));
     }
   } finally {
     if (seq === reqSeq) state.loading = false;

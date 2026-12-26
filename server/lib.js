@@ -83,6 +83,17 @@ export function trimStations(body) {
 }
 const FUEL_API_NAMES = new Set(["super e5", "super e10", "diesel"]);
 
+/** Запрос к Tankerkönig. При коротком сбое (нет связи или 5xx) — один повтор через секунду. */
+async function fetchTankerkoenig(url) {
+  const attempt = () => fetch(url, { headers: { "user-agent": "TankKarte" } }).catch(() => null);
+  let resp = await attempt();
+  if (!resp || resp.status >= 500) {
+    await new Promise(r => setTimeout(r, 1000));
+    resp = await attempt();
+  }
+  return resp || new Response("", { status: 503 });
+}
+
 /** Заправки вокруг точки. Координаты округляются до ~100 м, ответ кэшируется на 5 минут (память + D1). */
 export async function getStations(env, lat, lng, rad) {
   lat = coarse(lat);
@@ -97,7 +108,7 @@ export async function getStations(env, lat, lng, rad) {
     return row.body;
   }
   const url = `${TK_URL}?${new URLSearchParams({ apikey: env.TK_API_KEY, lat, lng, rad })}`;
-  const resp = await fetch(url, { headers: { "user-agent": "TankKarte" } });
+  const resp = await fetchTankerkoenig(url);
   const raw = await resp.text();
   if (!resp.ok) {
     if (row) return row.body;   // Tankerkönig недоступен — отдаём последние сохранённые цены
