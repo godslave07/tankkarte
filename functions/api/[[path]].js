@@ -36,7 +36,10 @@ async function stations(url, env) {
     return json({ ok: false, message: "bad parameters" }, 400);
   }
   try {
-    const body = JSON.stringify(trimStations(await getStations(env, lat, lng, rad)));
+    const { at, body: saved } = await getStations(env, lat, lng, rad);
+    // age — возраст цен в секундах (не время: часы телефона могут расходиться с сервером)
+    const age = Math.max(0, Math.round((Date.now() - at) / 1000));
+    const body = JSON.stringify({ age, ...trimStations(saved) });
     return new Response(body, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
   } catch (e) {
     return json({ ok: false, message: e.message }, e.status === 429 ? 429 : 502);

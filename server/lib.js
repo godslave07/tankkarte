@@ -5,6 +5,7 @@
 export const APP_URL = "https://tankkarte.pages.dev/";
 const TK_URL = "https://creativecommons.tankerkoenig.de/api/v4/stations/search";
 const PRICE_TTL_MS = 5 * 60 * 1000;          // Tankerkönig: не чаще раза в 5 минут на одну точку
+const STALE_MAX_MS = 60 * 60 * 1000;         // при сбое Tankerkönig отдаём сохранённые цены не старше часа
 export const RADII = [5, 10, 15, 25];
 export const FUELS = { e5: ["super e5", "E5"], e10: ["super e10", "E10"], diesel: ["diesel", "Diesel"] };
 export const MAX_SUBS = 5000;
@@ -94,31 +95,32 @@ async function fetchTankerkoenig(url) {
   return resp || new Response("", { status: 503 });
 }
 
-/** Заправки вокруг точки. Координаты округляются до ~100 м, ответ кэшируется на 5 минут (память + D1). */
+/** Заправки вокруг точки. Координаты округляются до ~100 м, ответ кэшируется на 5 минут (память + D1).
+ * Возвращает { at, body }: at — когда цены получены от Tankerkönig. */
 export async function getStations(env, lat, lng, rad) {
   lat = coarse(lat);
   lng = coarse(lng);
   const key = `${lat},${lng},${rad}`;
   const now = Date.now();
   const mem = memCache.get(key);
-  if (mem && now - mem.at < PRICE_TTL_MS) return mem.body;
+  if (mem && now - mem.at < PRICE_TTL_MS) return mem;
   const row = await env.DB.prepare("SELECT at, body FROM price_cache WHERE key = ?").bind(key).first();
   if (row && now - row.at < PRICE_TTL_MS) {
     memCache.set(key, { at: row.at, body: row.body });
-    return row.body;
+    return { at: row.at, body: row.body };
   }
   const url = `${TK_URL}?${new URLSearchParams({ apikey: env.TK_API_KEY, lat, lng, rad })}`;
   const resp = await fetchTankerkoenig(url);
   const raw = await resp.text();
   if (!resp.ok) {
-    if (row) return row.body;   // Tankerkönig недоступен — отдаём последние сохранённые цены
+    if (row && now - row.at < STALE_MAX_MS) return { at: row.at, body: row.body };   // недавние сохранённые цены
     throw Object.assign(new Error(`Tankerkönig ${resp.status}`), { status: resp.status });
   }
   const body = JSON.stringify(trimStations(raw));
   memCache.set(key, { at: now, body });
   if (memCache.size > 500) memCache.delete(memCache.keys().next().value);
   await env.DB.prepare("INSERT OR REPLACE INTO price_cache (key, at, body) VALUES (?, ?, ?)").bind(key, now, body).run();
-  return body;
+  return { at: now, body };
 }
 
 // ---------------------------------------------------------------- ограничение частоты запросов
@@ -252,7 +254,7 @@ export function validSubscription(sub) {
 
 /** Утреннее сообщение для одной подписки (строка из таблицы subs) — с ценами из кэша. */
 export async function morningFor(env, row) {
-  const body = JSON.parse(await getStations(env, row.lat, row.lng, row.radius));
+  const body = JSON.parse((await getStations(env, row.lat, row.lng, row.radius)).body);
   return buildMessage(body.stations || [], row);
 }
 

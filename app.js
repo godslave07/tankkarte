@@ -58,7 +58,7 @@ const state = {
   sort: prefs.sort,
   center: null,        // { lat, lng, label, kind: "location" | "city" | "point" }
   me: null,            // { lat, lng, acc }
-  data: null,          // { center, radius, fetchedAt, stations }  — тоже кэшируется
+  data: null,          // { center, radius, fetchedAt, checkedAt, stations } — тоже кэшируется; fetchedAt — возраст цен, checkedAt — последний запрос
   selectedId: null,
   bestId: null,
   loading: false,
@@ -178,7 +178,10 @@ async function fetchStations(center, radius) {
     if (resp.status >= 500) throw new Error(t("errDown"));
     throw new Error(t("errTk", { s: `${resp.status}${m ? `: ${m}` : ""}` }));
   }
-  return (body?.stations || []).map(normalizeStation).filter(s => s.lat != null && s.lng != null);
+  return {
+    stations: (body?.stations || []).map(normalizeStation).filter(s => s.lat != null && s.lng != null),
+    fetchedAt: Date.now() - (Number(body?.age) || 0) * 1000,   // сервер мог отдать сохранённые цены
+  };
 }
 
 // ============================ Данные: геокодинг и геолокация ============================
@@ -791,9 +794,9 @@ async function load(center, { force = false, silent = false } = {}) {
   renderControls();
   if (!silent) fitToRadius();
   try {
-    const stations = await fetchStations(center, state.radius);
+    const { stations, fetchedAt } = await fetchStations(center, state.radius);
     if (seq !== reqSeq) return;
-    state.data = { center, radius: state.radius, fetchedAt: Date.now(), stations };
+    state.data = { center, radius: state.radius, fetchedAt, checkedAt: Date.now(), stations };
     state.offline = false;
     store.set("tk.last", state.data);
     showDefaultBanner();
@@ -852,9 +855,11 @@ async function searchPlace(query) {
   }
 }
 
+const lastCheck = () => state.data.checkedAt ?? state.data.fetchedAt;
+
 function refresh({ manual = false } = {}) {
   if (!state.center || state.loading) return;
-  if (manual && state.data && Date.now() - state.data.fetchedAt < MANUAL_MIN_MS && !state.offline) {
+  if (manual && state.data && Date.now() - lastCheck() < MANUAL_MIN_MS && !state.offline) {
     toast(t("justUpdated"));
     return;
   }
@@ -865,7 +870,7 @@ function refresh({ manual = false } = {}) {
 // Автообновление: проверяем каждые 30 с, запрашиваем не чаще раза в 5 минут и только когда вкладка видна.
 function autoRefreshTick() {
   if (document.hidden || !state.center || state.loading) return;
-  if (!state.data || Date.now() - state.data.fetchedAt >= AUTO_REFRESH_MS) refresh();
+  if (!state.data || Date.now() - lastCheck() >= AUTO_REFRESH_MS) refresh();
   else renderSheetHeader(visibleStations()); // обновить «N мин назад»
 }
 setInterval(autoRefreshTick, 30_000);
