@@ -157,10 +157,11 @@ function normalizeStation(s) {
 async function fetchStations(center, radius) {
   const viaServer = HAS_SERVER && !settings.apiKey;   // свой ключ в настройках — запрос напрямую
   const url = new URL(viaServer ? `${API_BASE}/api/stations` : API_URL, location.href);
+  const digits = viaServer ? 3 : 6;   // своему серверу хватает ~100 м — точное место не передаём
   url.search = new URLSearchParams({
     ...(viaServer ? {} : { apikey: settings.apiKey || DEMO_KEY }),
-    lat: center.lat.toFixed(6),
-    lng: center.lng.toFixed(6),
+    lat: center.lat.toFixed(digits),
+    lng: center.lng.toFixed(digits),
     rad: radius,
   });
   let resp;
@@ -950,7 +951,8 @@ const sameKey = (a, b) => a && b && a.byteLength === b.byteLength && new Uint8Ar
 function morningPoint() {
   const c = state.center;
   if (!c) return null;
-  return { lat: +c.lat.toFixed(5), lng: +c.lng.toFixed(5),
+  // ~100 м: точный домашний адрес на сервер не отправляем
+  return { lat: +c.lat.toFixed(3), lng: +c.lng.toFixed(3),
     label: c.kind === "location" ? t("nearHome") : c.label, home: c.kind === "location",
     fuel: state.fuel, radius: state.radius, lang: LANG };
 }

@@ -1,6 +1,6 @@
 /* Service worker: оболочка приложения и Leaflet — офлайн, тайлы карты — кэш просмотренных.
  * Цены (Tankerkönig), маршруты (OSRM) и геокодинг здесь не кэшируются: последние цены хранит app.js в localStorage. */
-const VERSION = "v15";
+const VERSION = "v16";
 const SHELL = `tk-shell-${VERSION}`;
 const TILES = `tk-tiles-${VERSION}`;
 const MAX_TILES = 1500;
@@ -56,7 +56,8 @@ self.addEventListener("fetch", event => {
     return;
   }
   // Файлы приложения: сначала сеть (чтобы получать обновления), при офлайне — кэш.
-  if (url.origin === self.location.origin) {
+  // Ответы своего сервера (/api/…) не трогаем: иначе без сети вернулись бы цены другого места как свежие.
+  if (url.origin === self.location.origin && !url.pathname.startsWith("/api/")) {
     event.respondWith(networkFirst(req));
   }
   // Остальное (API цен, Nominatim) — напрямую в сеть.
@@ -87,12 +88,12 @@ async function networkFirst(req, cacheName = SHELL) {
     return resp;
   } catch {
     return (await cache.match(req, { ignoreSearch: true }))
-      || (req.mode === "navigate" ? cache.match("index.html") : undefined)
+      || (req.mode === "navigate" ? cache.match("./") : undefined)
       || new Response("offline", { status: 503 });
   }
 }
 
-// ---------- Утреннее уведомление (push из GitHub Actions) ----------
+// ---------- Утреннее уведомление (push от server/cron.js) ----------
 function showPush(data) {
   const actions = data.route ? [{ action: "route", title: data.action || "🧭 Маршрут к №1" }] : [];
   return self.registration.showNotification(data.title || "TankKarte", {

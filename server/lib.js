@@ -49,6 +49,9 @@ export function berlinNow(now = new Date()) {
   };
 }
 
+/** Округление координат до ~100 м: точнее сервер ничего не хранит и не передаёт. */
+export const coarse = x => Math.round(x * 1000) / 1000;
+
 // ---------------------------------------------------------------- цены
 const memCache = new Map();   // в пределах одного экземпляра воркера
 
@@ -82,8 +85,8 @@ const FUEL_API_NAMES = new Set(["super e5", "super e10", "diesel"]);
 
 /** Заправки вокруг точки. Координаты округляются до ~100 м, ответ кэшируется на 5 минут (память + D1). */
 export async function getStations(env, lat, lng, rad) {
-  lat = Math.round(lat * 1000) / 1000;
-  lng = Math.round(lng * 1000) / 1000;
+  lat = coarse(lat);
+  lng = coarse(lng);
   const key = `${lat},${lng},${rad}`;
   const now = Date.now();
   const mem = memCache.get(key);

@@ -1,5 +1,5 @@
 /* API сайта TankKarte (Cloudflare Pages Functions): /api/stations, /api/subscribe, /api/unsubscribe, /api/test. */
-import { json, getStations, trimStations, validSubscription, deliver, rateLimited, RADII, FUELS, MAX_SUBS } from "../../server/lib.js";
+import { json, getStations, trimStations, validSubscription, deliver, coarse, rateLimited, RADII, FUELS, MAX_SUBS } from "../../server/lib.js";
 
 // API только для самого приложения: свой сайт (и его предпросмотры *.tankkarte.pages.dev),
 // старый адрес на GitHub Pages и локальная разработка.
@@ -46,7 +46,7 @@ async function stations(url, env) {
 async function subscribe(request, env) {
   const b = await request.json().catch(() => null);
   if (!b || !validSubscription(b.sub)) return json({ ok: false, message: "bad subscription" }, 400);
-  const lat = Number(b.lat), lng = Number(b.lng), radius = Number(b.radius);
+  const lat = coarse(Number(b.lat)), lng = coarse(Number(b.lng)), radius = Number(b.radius);
   if (!inGermany(lat, lng) || !RADII.includes(radius) || !FUELS[b.fuel] || !["ru", "de"].includes(b.lang) || !TIMES.has(b.time)) {
     return json({ ok: false, message: "bad settings" }, 400);
   }
