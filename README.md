@@ -12,7 +12,7 @@ PWA с картой заправок: цены E5, E10 и Diesel, самая д�
 | `app.js` | логика приложения: карта, поиск, список, маршрут, настройки |
 | `i18n.js` | переводы (ru / de) |
 | `sw.js` | работа без сети и показ push-уведомлений |
-| `functions/api/[[path]].js` | API сайта: `/api/stations`, `/api/subscribe`, `/api/unsubscribe`, `/api/test` |
+| `functions/api/[[path]].js` | API сайта: `/api/stations`, `/api/subscribe`, `/api/update`, `/api/unsubscribe`, `/api/test` |
 | `server/lib.js` | общий код сервера: цены с кэшем, лимиты, Web Push |
 | `server/cron.js` | воркер утренних уведомлений |
 | `server/schema.sql` | таблицы базы D1 |

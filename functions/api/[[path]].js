@@ -1,4 +1,4 @@
-/* API сайта TankKarte (Cloudflare Pages Functions): /api/stations, /api/subscribe, /api/unsubscribe, /api/test. */
+/* API сайта TankKarte (Cloudflare Pages Functions): /api/stations, /api/subscribe, /api/update, /api/unsubscribe, /api/test. */
 import { json, getStations, trimStations, validSubscription, deliver, coarse, rateLimited, RADII, FUELS, MAX_SUBS } from "../../server/lib.js";
 
 // API только для самого приложения: свой сайт (и его предпросмотры *.tankkarte.pages.dev),
@@ -69,6 +69,15 @@ async function subscribe(request, env) {
   return json({ ok: true });
 }
 
+/** Время, выходные и язык существующей подписки. Точка поиска не меняется. */
+async function update(request, env) {
+  const b = await request.json().catch(() => null);
+  if (!b?.endpoint || !["ru", "de"].includes(b.lang) || !TIMES.has(b.time)) return json({ ok: false, message: "bad settings" }, 400);
+  const row = await env.DB.prepare("UPDATE subs SET time = ?, weekends = ?, lang = ? WHERE endpoint = ? RETURNING 1 AS ok")
+    .bind(b.time, b.weekends === false ? 0 : 1, b.lang, String(b.endpoint)).first();
+  return row ? json({ ok: true }) : json({ ok: false, message: "not subscribed" }, 404);
+}
+
 async function unsubscribe(request, env) {
   const b = await request.json().catch(() => null);
   if (!b?.endpoint) return json({ ok: false }, 400);
@@ -94,7 +103,7 @@ export async function onRequest({ request, env }) {
   let resp;
   try {
     const route = `${request.method} ${url.pathname.replace(/\/$/, "")}`;
-    const bucket = { "GET /api/stations": "stations", "POST /api/subscribe": "subscribe",
+    const bucket = { "GET /api/stations": "stations", "POST /api/subscribe": "subscribe", "POST /api/update": "subscribe",
       "POST /api/unsubscribe": "subscribe", "POST /api/test": "test" }[route];
     if (!bucket) resp = json({ ok: false, message: "not found" }, 404);
     else if (!fromOurApp(request)) resp = json({ ok: false, message: "forbidden" }, 403);
@@ -103,6 +112,7 @@ export async function onRequest({ request, env }) {
     }
     else if (bucket === "stations") resp = await stations(url, env);
     else if (route === "POST /api/subscribe") resp = await subscribe(request, env);
+    else if (route === "POST /api/update") resp = await update(request, env);
     else if (route === "POST /api/unsubscribe") resp = await unsubscribe(request, env);
     else resp = await test(request, env);
   } catch (e) {

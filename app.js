@@ -934,18 +934,33 @@ function openSettings() {
   renderMorning();
   $("settings").showModal();
 }
-$("settings").addEventListener("close", () => {
-  if ($("settings").returnValue !== "save") return;
-  const newKey = $("keyInput").value.trim();
-  const keyChanged = newKey !== settings.apiKey;
-  settings.apiKey = newKey;
+// Настройки сохраняются сразу при изменении, отдельной кнопки «Сохранить» нет.
+$("hideClosed").addEventListener("change", () => {
   settings.hideClosed = $("hideClosed").checked;
-  store.set("tk.key", settings.apiKey);
   store.set("tk.hideClosed", settings.hideClosed);
-  showDefaultBanner();
-  if (keyChanged && state.center) load(state.center, { force: true, silent: true });
-  else renderAll();
+  renderAll();
 });
+function saveKey() {
+  const key = $("keyInput").value.trim();
+  if (key === settings.apiKey) return;
+  settings.apiKey = key;
+  store.set("tk.key", key);
+  showDefaultBanner();
+  if (state.center) load(state.center, { force: true, silent: true });
+}
+$("keyInput").addEventListener("change", saveKey);
+$("settings").addEventListener("close", () => { saveKey(); flushSchedule(); });
+// Касание вне окна (по карте) закрывает настройки. Начало касания тоже должно быть снаружи.
+(() => {
+  const dlg = $("settings");
+  const outside = e => {
+    const r = dlg.getBoundingClientRect();
+    return e.target === dlg && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  let started = false;
+  dlg.addEventListener("pointerdown", e => { started = outside(e); });
+  dlg.addEventListener("click", e => { if (started && outside(e)) dlg.close(); });
+})();
 
 // ============================ Утреннее уведомление ============================
 /* Телефон подписывается на push (Web Push) и отправляет подписку + точку поиска на свой сервер.
@@ -978,21 +993,27 @@ async function api(path, body) {
   } catch { throw new Error(t("mServerErr")); }
   const data = await resp.json().catch(() => ({}));
   if (resp.status === 429) throw new Error(t("mTooOften"));
-  if (!resp.ok || data.ok === false) throw new Error(t("mServerErr"));
+  if (!resp.ok || data.ok === false) throw Object.assign(new Error(t("mServerErr")), { status: resp.status });
   return data;
 }
 
+/** Утренняя точка отличается от того, что сейчас на экране? (У старых записей точка неизвестна.) */
+const pointMoved = (a, b) => !a || a.fuel !== b.fuel || a.radius !== b.radius || haversineKm(a, b) > 0.3;
+
 function renderMorning() {
   const saved = store.get("tk.morning", null);
+  const chosen = saved || store.get("tk.morningDraft", null);   // до включения время тоже запоминается
   const p = morningPoint();
+  const savedText = saved && (saved.p ? pointText(saved.p) : saved.point);
   const sel = $("mTime");
   if (!sel.options.length) sel.innerHTML = MORNING_TIMES.map(x => `<option>${x}</option>`).join("");
-  sel.value = saved?.time || "06:30";
-  $("mWeekends").checked = saved ? saved.weekends !== false : true;
-  $("mPoint").textContent = p ? `📍 ${pointText(p)}` : t("mNeedSearch");
+  sel.value = chosen?.time || "06:30";
+  $("mWeekends").checked = chosen?.weekends !== false;
+  $("mPoint").textContent = saved ? `📍 ${savedText}` : p ? `📍 ${pointText(p)}` : t("mNeedSearch");
   $("mOn").hidden = !saved;
-  $("mEnable").textContent = t(saved ? "mSave" : "mEnable");
-  $("mStatus").textContent = saved ? t("mOnStatus", { p: saved.point, time: saved.time }) : "";
+  $("mEnable").hidden = !!saved && !(p && pointMoved(saved.p, p));
+  $("mEnable").textContent = saved && p ? t("mMove", { p: pointText(p) }) : t("mEnable");
+  $("mStatus").textContent = saved ? t("mOnStatus", { p: savedText, time: saved.time }) : "";
   $("mMsg").textContent = "";
   const supported = "PushManager" in window && "serviceWorker" in navigator && "Notification" in window;
   $("mEnable").disabled = !p || !supported || !HAS_SERVER;
@@ -1018,7 +1039,7 @@ async function enableMorning() {
     const sub = await pushSubscription(true);
     const time = $("mTime").value, weekends = $("mWeekends").checked;
     await api("subscribe", { sub: sub.toJSON(), ...p, time, weekends });
-    store.set("tk.morning", { point: pointText(p), time, weekends, at: Date.now() });
+    store.set("tk.morning", { p, point: pointText(p), time, weekends, at: Date.now() });
     renderMorning();
     toast(t("mEnabled", { time }));
   } catch (e) {
@@ -1027,6 +1048,42 @@ async function enableMorning() {
     $("mEnable").disabled = false;
   }
 }
+
+/** Время, выходные и язык включённого уведомления уходят на сервер сами; точка поиска остаётся прежней. */
+let scheduleTimer = 0, scheduleQueue = Promise.resolve();
+function scheduleChanged() {
+  const chosen = { time: $("mTime").value, weekends: $("mWeekends").checked };
+  if (!store.get("tk.morning", null)) { store.set("tk.morningDraft", chosen); return; }
+  $("mMsg").textContent = t("mSaving");
+  clearTimeout(scheduleTimer);
+  scheduleTimer = setTimeout(flushSchedule, 500);
+}
+function flushSchedule() {
+  if (!scheduleTimer) return;
+  clearTimeout(scheduleTimer);
+  scheduleTimer = 0;
+  const chosen = { time: $("mTime").value, weekends: $("mWeekends").checked };
+  scheduleQueue = scheduleQueue.then(() => sendSchedule(chosen));
+}
+async function sendSchedule(chosen) {
+  let msg = t("mSaved"), failed = false;
+  try {
+    const sub = await pushSubscription(false);
+    if (!sub) throw Object.assign(new Error(), { status: 404 });
+    await api("update", { endpoint: sub.endpoint, lang: LANG, ...chosen });
+    const saved = store.get("tk.morning", null);
+    if (saved) store.set("tk.morning", { ...saved, ...chosen });
+  } catch (e) {
+    failed = true;
+    msg = e.status === 404 ? t("mLost") : t("mFail", { m: e.message });
+    if (e.status === 404) { store.set("tk.morningDraft", chosen); localStorage.removeItem("tk.morning"); }
+  }
+  if (scheduleTimer) return;   // уже выбрано что-то новее — оно сохранится следом
+  if ($("settings").open) { renderMorning(); $("mMsg").textContent = msg; }
+  else if (failed) toast(msg, 5000);
+}
+$("mTime").addEventListener("change", scheduleChanged);
+$("mWeekends").addEventListener("change", scheduleChanged);
 
 $("mEnable").onclick = enableMorning;
 $("mTest").onclick = async () => {
@@ -1042,6 +1099,7 @@ $("mOff").onclick = async () => {
     const sub = await pushSubscription(false);
     if (sub) { await api("unsubscribe", { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
   } finally {
+    store.set("tk.morningDraft", { time: $("mTime").value, weekends: $("mWeekends").checked });
     localStorage.removeItem("tk.morning");
     renderMorning();
     toast(t("mOffDone"));
@@ -1060,6 +1118,7 @@ function setLang(lang) {
   if (!$("banner").hidden && $("banner").classList.contains("error")) hideBanner();   // старый текст ошибки — на прежнем языке
   renderAll();
   if ($("settings").open) renderMorning();
+  if (store.get("tk.morning", null)) { renderMorning(); scheduleChanged(); }   // язык утреннего уведомления
 }
 $("langSeg").onclick = e => {
   const b = e.target.closest("button[data-lang]");
