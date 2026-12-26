@@ -887,6 +887,8 @@ const sheet = $("sheet");
 const sheetPeekPx = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--peek")) || 132;
 
 function setSheet(s) { sheet.dataset.state = s; }
+// Касание или сдвиг карты пальцем сворачивает список (на широком экране он сбоку и карте не мешает).
+map.on("click dragstart", () => { if (!isWide()) setSheet("peek"); });
 
 (function initSheetDrag() {
   const head = $("sheetHead");
